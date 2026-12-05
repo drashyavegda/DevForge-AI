@@ -141,26 +141,22 @@ Without Supabase credentials every data endpoint returns a clear 503 with setup 
 
 **Important:** Vercel serves the UI and API only. It does not execute agent stages. Do not rely on API requests, SSE connections, or Vercel function duration to keep a build alive.
 
-## Deploying the persistent worker to Render
+## Running the queue worker with GitHub Actions
 
-The repository includes a `render.yaml` background-worker blueprint. In Render, create a Blueprint Instance from this repository and add these secret environment variables to the worker service:
+This project uses an **on-demand GitHub Actions runner** instead of an always-on paid background worker. When a run is queued, resumed, or approved, the Vercel API dispatches the workflow. The runner polls Supabase, executes queued runs, and exits after the queue is idle.
 
-| Variable | Value |
-|---|---|
-| `SUPABASE_URL` | Same Supabase project URL used by Vercel |
-| `SUPABASE_SERVICE_ROLE_KEY` | Same server-side Supabase secret/service-role key used by Vercel |
-| `OPENAI_API_KEY` *(optional)* | Provider key if Live LLM mode is desired |
-| `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` *(optional)* | Other provider keys you use |
-| `GITHUB_TOKEN` *(optional)* | Required only for publishing generated projects |
-| `DEVFORGE_NODE_TIMEOUT_MS` *(optional)* | Defaults to 240000; worker is independent of Vercel's request limit |
+1. Merge the worker implementation to the repository's default branch (`main`) after CI passes. GitHub requires a `workflow_dispatch` workflow to exist on the default branch before the dispatch API can start it.
+2. In GitHub → repository **Settings → Secrets and variables → Actions**, add:
+   - `SUPABASE_URL` — the same Supabase project URL used by Vercel.
+   - `SUPABASE_SERVICE_ROLE_KEY` — the same server-only service-role secret used by Vercel.
+   - Optional provider secrets: `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`.
+   - Optional `DEVFORGE_PUBLISH_TOKEN` if generated projects should be published to GitHub.
+3. Create a **fine-grained GitHub personal access token** for this repository with **Actions: Read and write** permission. Add it to Vercel as `GITHUB_ACTIONS_TOKEN` (Production + Preview as needed). Optionally set `DEVFORGE_GITHUB_REPOSITORY` to `drashyavegda/DevForge-AI`; otherwise this is the default.
+4. Redeploy Vercel. Create a small test project and confirm the GitHub Actions workflow starts and its logs show workflow stages advancing.
 
-Use the same Supabase project and server-side key on both services. Never put the service-role key in a `NEXT_PUBLIC_*` variable or expose it to the browser. The worker needs no public URL.
+The workflow uses a standard Ubuntu runner, not a larger runner. Standard runners are free for public repositories. Private repositories consume the account's included GitHub compute allowance; runs may be blocked after that allowance is exhausted if no payment method is configured. Check GitHub's current Actions billing documentation before relying on it for frequent long runs. Each workflow job has a six-hour maximum, so a single run cannot exceed that runner limit. This is not an always-on service: if GitHub Actions is disabled, the token is missing, or the usage allowance is exhausted, queued runs will wait until the worker can be dispatched.
 
-The worker polls every 2.5 seconds by default, claims runs with the database lease, and executes up to three runs concurrently. After a worker restart, its next poll finds queued/running runs; expired leases allow it to reclaim work and reset nodes left in `running`. SSE is read-only and can reconnect without affecting execution.
-
-Once Render reports the worker as **Live**, redeploy the Vercel web app. Create a small test project and confirm stage events advance. If the worker is stopped, new runs remain queued rather than silently hanging.
-- Supabase free tier is sufficient for development; a full deterministic run writes ~1–2 MB of rows + ~1 MB of Storage objects.
-
+Never put the Supabase service-role key or GitHub token in a `NEXT_PUBLIC_*` variable or expose either to the browser.
 ## API surface
 
 | Endpoint | Method | Purpose |
