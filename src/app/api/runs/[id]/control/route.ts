@@ -5,6 +5,7 @@ import { getRun } from "@/lib/store";
 import { ControlSchema, jsonError, formatZodError } from "@/lib/validation";
 import { rateLimit, clientKey } from "@/lib/ratelimit";
 import { control } from "@/lib/engine/engine";
+import { dispatchDevForgeWorker } from "@/lib/github-actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -28,6 +29,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   if (!parsed.success) return jsonError(formatZodError(parsed.error), 422);
 
   const result = await control(params.id, parsed.data.action, parsed.data.feedback);
+  if (result.ok && ["resume", "approve", "request_changes"].includes(parsed.data.action)) {
+    await dispatchDevForgeWorker();
+  }
   return NextResponse.json(result, { status: result.ok ? 200 : 409 });
   } catch (e) {
     return errorResponse("runs/[id]/control#POST", e);
