@@ -112,6 +112,8 @@ describe("API routes — full lifecycle on fake Supabase", () => {
       const projectId: string = created.project.id;
       const runId: string = created.run.id;
       expect(["queued", "running"]).toContain(created.run.status);
+      // Simulate the persistent worker discovering the queued run.
+      await engine.startRun(runId);
 
       // 2. EXECUTE — poll like the dashboard does ──────────────
       const finished = await waitFor<ApiRun>(async () => {
@@ -417,7 +419,8 @@ describe("API routes — SSE streaming behaviour", () => {
       name: "sse", idea: IDEA, description: "", audience: "", stack: "",
       projectType: "web-app", requirements: "", requireApproval: false, sample: false,
     });
-    const run = await engine.createRunForProject(project); // queued — route re-attaches the loop
+    const run = await engine.createRunForProject(project); // queued — worker owns execution
+    await engine.startRun(run.id);
 
     const res = await eventsGET(req("GET", `/api/runs/${run.id}/events`), { params: { id: run.id } });
     expect(res.status).toBe(200);
