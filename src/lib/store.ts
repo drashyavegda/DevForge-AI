@@ -319,6 +319,17 @@ export async function listRunsForProject(projectId: string): Promise<RunSummary[
   return (data ?? []).map((r) => rowToRunSummary(r as RunRow));
 }
 
+/** Oldest-first queue scan for the persistent worker process. */
+export async function listRunnableRunIds(limit = 3): Promise<string[]> {
+  const sb = getSupabase();
+  const { data, error } = await sb.from("runs").select("id")
+    .in("status", ["queued", "running"])
+    .order("started_at", { ascending: true })
+    .limit(Math.max(1, Math.min(limit, 20)));
+  if (error) throw new Error(`Supabase listRunnableRunIds: ${error.message}`);
+  return (data ?? []).map((row) => String(row.id));
+}
+
 /**
  * Update scalar run fields (and optionally FULL replacements of nodes /
  * agentStatus / agentLastAction). Parallel wave-completion writes must
