@@ -6,6 +6,7 @@ import { CreateProjectSchema, jsonError, formatZodError } from "@/lib/validation
 import { rateLimit, clientKey } from "@/lib/ratelimit";
 import { createRunForProject } from "@/lib/engine/engine";
 import { AGENT_REGISTRY } from "@/lib/types";
+import { dispatchDevForgeWorker } from "@/lib/github-actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -71,6 +72,7 @@ export async function POST(req: Request) {
     // Durable queue: the persistent worker discovers this queued run.
     // Never start long-running agent work inside a Vercel request.
     run = created;
+    await dispatchDevForgeWorker();
   }
 
   return NextResponse.json({ project, run }, { status: 201 });
