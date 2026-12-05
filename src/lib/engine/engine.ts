@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────
-// DevForge AI — orchestration engine (Supabase-persisted, serverless-safe)
+// DevForge AI — orchestration engine (Supabase-persisted, worker-driven)
 //
 // A graph-based workflow engine with:
 //   • real state transitions persisted to Supabase (resumable)
@@ -8,22 +8,16 @@
 //   • pause / resume / cancel / human-approval control surface
 //   • append-only event log (Postgres) streamed over SSE
 //
-// SERVERLESS DESIGN — one writer per run, always resumable:
-//   • Exactly one engine loop runs per run at a time, guarded by a
-//     lease row (devforge_try_acquire_lease RPC, TTL + renewal). Any
-//     API invocation (SSE connect, run GET, control action) can
-//     re-attach the loop when the lease is free — so a frozen or
-//     killed serverless instance never bricks a run.
-//   • Gate states (paused / awaiting_approval) make the loop EXIT and
-//     release the lease; the control surface re-attaches on approve /
-//     resume. No invocation is held hostage by a waiting gate.
-//   • If an instance dies mid-node, the lease expires and the next
-//     attacher re-queues stale "running" nodes (attempts preserved, so
-//     retry limits still hold). Nodes are idempotent by construction.
-//   • Parallel wave completions write through atomic JSONB-merge RPCs —
-//     no read-modify-write clobbering across instances.
-//
-// It is deliberately NOT a "nine prompts in parallel" fake: every
+// PERSISTENT WORKER DESIGN — one writer per run:
+ //   • A long-lived Node worker polls the durable Supabase run queue.
+ //   • Each run is protected by a database lease with a TTL heartbeat.
+ //   • Worker restarts recover stale "running" nodes after lease expiry.
+ //   • API routes never own long-running stage execution.
+ //   • Pause/approval gates release the lease; the worker resumes after
+ //     the control surface moves the run back to "running".
+ //   • Parallel wave completions use atomic JSONB-merge RPCs.
+ //
+ // It is deliberately NOT a "nine prompts in parallel" fake: every
 // node delegates to a specialized agent, consumes upstream structured
 // artifacts, and its output feeds the next node.
 // ─────────────────────────────────────────────────────────────
@@ -120,8 +114,8 @@ export async function isRunLoopActiveAnywhere(runId: string): Promise<boolean> {
  */
 export async function startRun(runId: string): Promise<void> {
   if (activeRuns.has(runId)) return; // loop already active in this process
-  // Cheap lease probe FIRST — idle re-attach attempts from polling clients
-  // cost one RPC and nothing else while a healthy owner holds the lease.
+  // Cheap lease probe FIRST — repeated worker polls cost one RPC while
+  // a healthy worker already owns the run.
   if (await isRunLoopActiveAnywhere(runId)) return; // another instance owns it
 
   const run = await store.getRun(runId);
