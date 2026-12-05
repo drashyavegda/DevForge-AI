@@ -266,6 +266,21 @@ revoke all on table public.project_files     from anon, authenticated;
 revoke all on table public.project_artifacts from anon, authenticated;
 revoke all on table public.run_leases        from anon, authenticated;
 
+
+-- The service_role bypasses RLS, but it still needs SQL table privileges.
+-- Grant the server-side app access explicitly; anon/authenticated remain denied.
+grant all privileges on table
+  public.projects,
+  public.runs,
+  public.run_artifacts,
+  public.run_events,
+  public.project_files,
+  public.project_artifacts,
+  public.run_leases
+to service_role;
+
+grant usage, select on all sequences in schema public to service_role;
+
 -- Engine RPCs: service-role only.
 revoke execute on function public.devforge_try_acquire_lease(text, text, integer) from public, anon, authenticated;
 revoke execute on function public.devforge_renew_lease(text, text, integer)       from public, anon, authenticated;
