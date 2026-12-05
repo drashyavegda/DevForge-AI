@@ -227,6 +227,8 @@ describe("orchestration engine (full deterministic run)", () => {
 
       const res = await engine.control(run.id, "approve");
       expect(res.ok).toBe(true);
+      // Simulate the persistent worker's next queue poll after approval.
+      await engine.startRun(run.id);
 
       const finished = await waitFor(async () => {
         const r = await store.getRun(run.id);
@@ -255,6 +257,8 @@ describe("orchestration engine (full deterministic run)", () => {
 
       const res = await engine.control(run.id, "request_changes", "Prefer a simpler data model.");
       expect(res.ok).toBe(true);
+      // Simulate the persistent worker picking up the reworked run.
+      await engine.startRun(run.id);
 
       // Second gate after the rework.
       await waitFor(async () => {
@@ -267,6 +271,8 @@ describe("orchestration engine (full deterministic run)", () => {
       expect(reworked?.approvalResolvedFor).toContain("architecture:changes");
 
       await engine.control(run.id, "approve");
+      // Worker resumes the run after the approval gate.
+      await engine.startRun(run.id);
       const finished = await waitFor(async () => {
         const r = await store.getRun(run.id);
         return r && TERMINAL.has(r.status) ? r : null;
@@ -304,6 +310,8 @@ describe("control surface (deterministic, seeded states)", () => {
     // Resume → status running again; loop re-attaches (lease held once more).
     const resumed = await engine.control(run.id, "resume");
     expect(resumed.ok).toBe(true);
+    // The persistent worker claims the resumed run on its next poll.
+    await engine.startRun(run.id);
     expect((await store.getRun(run.id))?.status).toBe("running");
     await waitFor(async () => ((await store.leaseActive(run.id)) === true ? true : null), 10000);
 
