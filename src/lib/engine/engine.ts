@@ -115,8 +115,8 @@ export async function isRunLoopActiveAnywhere(runId: string): Promise<boolean> {
 
 /**
  * Attach the engine loop to a run if (and only if) it should be running
- * and no instance owns the lease yet. Idempotent & safe to call from any
- * API route (this is the serverless re-attach point).
+ * and no process owns the lease yet. Called by the persistent worker;
+ * API routes only enqueue runs and never execute workflow stages.
  */
 export async function startRun(runId: string): Promise<void> {
   if (activeRuns.has(runId)) return; // loop already active in this process
@@ -511,8 +511,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
       const agents = Object.fromEntries(Object.entries(run.agentStatus).map(([k, v]) => [k, v === "waiting" ? "working" : v])) as RunState["agentStatus"];
       await store.updateRun(runId, { agentStatus: agents });
       await emitEvent(runId, { type: "run_resumed", agent: "system", title: "Run resumed" });
-      // Re-attach the loop (it exited when the pause landed / instance froze).
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Resumed." };
     }
     case "cancel": {
@@ -537,8 +536,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
         approvalResolvedFor: [...(run.approvalResolvedFor ?? []), approval.nodeId],
       });
       await emitEvent(runId, { type: "approval_resolved", agent: "ceo", nodeId: approval.nodeId, title: `Approved: ${approval.title}`, detail: "Pipeline continuing." });
-      // The gate released the loop — re-attach it.
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Approved." };
     }
     case "request_changes": {
@@ -567,7 +565,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
         title: "Changes requested — architecture rework",
         detail: feedback ? `User feedback: ${feedback.slice(0, 300)}` : "Architect will revise the blueprint.",
       });
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Architecture rework queued." };
     }
   }
