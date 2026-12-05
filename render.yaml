@@ -3,8 +3,8 @@ services:
     name: devforge-ai-worker
     runtime: node
     plan: starter
-    buildCommand: npm ci && npx --yes tsx --version
-    startCommand: npx --yes tsx scripts/worker.ts
+    buildCommand: npm ci && npm install --no-save tsx@4.20.6
+    startCommand: ./node_modules/.bin/tsx scripts/worker.ts
     autoDeploy: true
     envVars:
       - key: SUPABASE_URL
