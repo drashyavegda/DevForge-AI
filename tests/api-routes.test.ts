@@ -14,6 +14,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
+vi.mock("../src/lib/github-actions", () => ({
+  dispatchDevForgeWorker: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@supabase/supabase-js", async () => {
   const { createFakeSupabaseClient } = await import("./helpers/fake-supabase");
   return { createClient: createFakeSupabaseClient };
