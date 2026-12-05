@@ -120,7 +120,7 @@ export async function startRun(runId: string): Promise<void> {
 
   const run = await store.getRun(runId);
   if (!run) throw new Error("Run not found");
-  if (!["queued", "paused", "running"].includes(run.status)) return;
+  if (!["queued", "running"].includes(run.status)) return;
 
   const owner = newId("eng");
   const acquired = await store.tryAcquireLease(runId, owner, LEASE_TTL_SEC);
