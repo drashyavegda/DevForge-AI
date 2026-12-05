@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { supabaseConfigured } from "@/lib/supabase";
 import { errorResponse } from "@/lib/api-error";
-import { listProjects, createProject, getRunsByIds, getRun } from "@/lib/store";
+import { listProjects, createProject, getRunsByIds } from "@/lib/store";
 import { CreateProjectSchema, jsonError, formatZodError } from "@/lib/validation";
 import { rateLimit, clientKey } from "@/lib/ratelimit";
-import { createRunForProject, startRun } from "@/lib/engine/engine";
+import { createRunForProject } from "@/lib/engine/engine";
 import { AGENT_REGISTRY } from "@/lib/types";
+import { dispatchDevForgeWorker } from "@/lib/github-actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -68,10 +69,10 @@ export async function POST(req: Request) {
   let run = null;
   if (input.autoStart) {
     const created = await createRunForProject(project);
-    // startRun is lease-guarded & idempotent: it attaches the engine loop
-    // (in this invocation or a later one) without blocking the response.
-    await startRun(created.id);
-    run = (await getRun(created.id)) ?? created;
+    // Durable queue: the persistent worker discovers this queued run.
+    // Never start long-running agent work inside a Vercel request.
+    run = created;
+    await dispatchDevForgeWorker();
   }
 
   return NextResponse.json({ project, run }, { status: 201 });

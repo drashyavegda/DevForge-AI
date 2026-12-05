@@ -1,25 +1,14 @@
 // ─────────────────────────────────────────────────────────────
-// SSE live stream — Supabase-backed, serverless-safe.
-//
-// 1. Re-attaches the engine loop if the run should be executing
-//    (lease-guarded; this streaming invocation also KEEPS the loop
-//    alive while the client is connected).
-// 2. Replays the persisted event log from Postgres.
-// 3. Streams new events by cursor-polling the events table —
-//    cross-instance safe (events written by ANY engine instance
-//    appear here), unlike an in-process bus.
-// 4. Closes on terminal state after a final snapshot + `done`.
+// Read-only SSE stream. The persistent worker owns execution.
+// Events are replayed and polled from Supabase; reconnects are safe.
 // ─────────────────────────────────────────────────────────────
 import { getRun, getRunStatus, getEvents } from "@/lib/store";
-import { startRun } from "@/lib/engine/engine";
 import { jsonError } from "@/lib/validation";
 import { supabaseConfigured } from "@/lib/supabase";
 import { errorResponse } from "@/lib/api-error";
 
 export const dynamic = "force-dynamic";
-// Raise this on Vercel Pro/Fluid for longer single-connection streams;
-// the client reconnects automatically when the cap is hit and the lease
-// mechanism guarantees the run keeps progressing across reconnects.
+// Read-only stream; worker execution is independent of this limit.
 export const maxDuration = 60;
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
@@ -32,19 +21,13 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   const initialStatus = await getRunStatus(runId);
   if (!initialStatus) return jsonError("Run not found", 404);
 
-  // Re-attach point (lease-guarded, cheap when someone already owns it).
-  if (["queued", "running"].includes(initialStatus)) {
-    void startRun(runId).catch(() => {});
-  }
-
-  const encoder = new TextEncoder();
+   const encoder = new TextEncoder();
   let streamCleanup: () => void = () => {};
   const stream = new ReadableStream({
     start(controller) {
       let closed = false;
       let lastSeq = 0;
-      let idleTicks = 0;
-      const safeEnqueue = (chunk: string) => {
+       const safeEnqueue = (chunk: string) => {
         if (closed) return;
         try {
           controller.enqueue(encoder.encode(chunk));
@@ -84,13 +67,10 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
                 const { events, index } = await getEvents(runId, lastSeq);
                 if (events.length > 0) {
                   lastSeq = index;
-                  idleTicks = 0;
-                  for (const ev of events) safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`);
+                   for (const ev of events) safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`);
                 } else {
-                  idleTicks++;
-                  // No new events for a few seconds → the owning invocation
-                  // may have frozen. Attempt a cheap lease-guarded re-attach.
-                  if (idleTicks >= 5) void startRun(runId).catch(() => {});
+                  // No new event arrived; continue polling. The worker
+                  // independently owns execution and crash recovery.
                 }
                 const status = await getRunStatus(runId);
                 if (status && TERMINAL.has(status)) {

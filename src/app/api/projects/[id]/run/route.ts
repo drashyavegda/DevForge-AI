@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { getProject, getRun } from "@/lib/store";
+import { getProject } from "@/lib/store";
 import { jsonError } from "@/lib/validation";
 import { supabaseConfigured } from "@/lib/supabase";
 import { errorResponse } from "@/lib/api-error";
 import { rateLimit, clientKey } from "@/lib/ratelimit";
-import { createRunForProject, startRun, getActiveRunForProject } from "@/lib/engine/engine";
+import { createRunForProject, getActiveRunForProject } from "@/lib/engine/engine";
+import { dispatchDevForgeWorker } from "@/lib/github-actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -22,9 +23,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   if (active) return jsonError(`Project already has an active run (${active.id}: ${active.status}).`, 409);
 
   const created = await createRunForProject(project);
-  await startRun(created.id);
-  const run = (await getRun(created.id)) ?? created;
-  return NextResponse.json({ run }, { status: 201 });
+  // Queue the run, then ask GitHub Actions to process it outside Vercel.
+  await dispatchDevForgeWorker();
+  return NextResponse.json({ run: created }, { status: 201 });
   } catch (e) {
     return errorResponse("projects/[id]/run#POST", e);
   }

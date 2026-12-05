@@ -42,9 +42,8 @@ The demo project button ("personal finance management application" → **FinFlow
 │  · topological wave execution · per-node timeouts           │
 │  · retry limits · pause/resume/cancel/approve gates         │
 │  · all state + event log in Supabase Postgres               │
-│  · single-writer lease (run_leases) makes runs resumable    │
-│    across serverless instances and function restarts        │
-│  · crash recovery: stale running nodes re-queue on re-attach│
+│  · single-writer lease (run_leases) protects worker runs    │
+│  · crash recovery: stale nodes re-queue after worker restart│
 ├─────────────────────────────────────────────────────────────┤
 │  Agents: CEO (Aria) · PM (Morgan) · Research (Dr. Riley)    │
 │  Architect (Atlas) · Designer (Iris) · Developer (Devon)    │
@@ -69,7 +68,7 @@ The demo project button ("personal finance management application" → **FinFlow
 - **QA-fail routing is data-driven** — the graph decides fix-vs-continue from real artifacts and the debug-cycle budget; the engine can never loop forever.
 - **CEO review is grounded** — if the LLM suggests "pass" while real QA/security gates failed, the CEO agent overrides the verdict and says it did so.
 - **Prompt-injection surface minimized** — user idea text is validated (length, content), never interpolated into shell commands; generated code only ever runs as an isolated child process with a timeout.
-- **Supabase-only persistence (serverless-ready)** — nothing is written to the app server's disk as durable state. Projects, runs, event logs, generated files and ZIP artifacts live in Supabase Postgres + private Storage; the app server's OS temp dir is used **only** as ephemeral per-invocation scratch for real child-process QA and is deleted afterwards. A `run_leases` table (TTL heartbeat) guarantees a single engine loop per run across concurrent API instances, and every API call (including the SSE stream) can re-attach to a frozen run — the ENOENT `mkdir /var/task/data/...` class of failure is structurally impossible.
+- **Supabase persistence + dedicated worker** — the Next.js/Vercel app only creates runs and reads state. A separate long-lived Node worker polls Supabase, claims runs with the TTL lease, executes agent stages and recovers stale `running` nodes after restart. Its local temp directory is ephemeral and used only for isolated QA child processes; durable project data remains in Supabase Postgres + private Storage.
 
 ## Security & reliability
 
@@ -120,9 +119,9 @@ Without Supabase credentials every data endpoint returns a clear 503 with setup 
 
 ### Environment variables (`.env.example`)
 
-**Required:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never use a `NEXT_PUBLIC_` prefix). **Optional:** LLM providers (`OPENAI_API_KEY` + `OPENAI_BASE_URL`/`OPENAI_MODEL`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), `GITHUB_TOKEN` (publish button). Tuning: `DEVFORGE_MAX_DEBUG_CYCLES` (3), `DEVFORGE_NODE_TIMEOUT_MS` (240000), `DEVFORGE_LEASE_TTL_SEC` (15), `DEVFORGE_TMP_DIR`, `DEVFORGE_RATE_LIMIT_PER_MIN` (30). `DEVFORGE_DATA_DIR` is gone — all persistence is Supabase.
+**Required:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never use a `NEXT_PUBLIC_` prefix). **Optional:** LLM providers (`OPENAI_API_KEY` + `OPENAI_BASE_URL`/`OPENAI_MODEL`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), `GITHUB_TOKEN` (publish button). Tuning: `DEVFORGE_MAX_DEBUG_CYCLES` (3), `DEVFORGE_NODE_TIMEOUT_MS` (240000), `DEVFORGE_LEASE_TTL_SEC` (30), `DEVFORGE_WORKER_POLL_MS` (2500), `DEVFORGE_TMP_DIR`, `DEVFORGE_RATE_LIMIT_PER_MIN` (30). `DEVFORGE_DATA_DIR` is gone — all persistence is Supabase.
 
-## Deploying to Vercel
+## Deploying the web app to Vercel
 
 1. Push the repository to GitHub (or use the Vercel CLI).
 2. In Vercel: **Add New → Project** → import the repo. Framework preset: Next.js (auto-detected). No build overrides needed (`npm run build` → `next build`).
@@ -140,11 +139,24 @@ Without Supabase credentials every data endpoint returns a clear 503 with setup 
    ```
    Expected: health OK → project created → run reaches `completed` (real QA + security) → 21 files listed → ZIP downloads with valid bytes → cleanup deletes everything.
 
-**Serverless notes:**
-- API routes are `dynamic = "force-dynamic"`; the SSE route sets `maxDuration` (raise it on Pro for long runs — Hobby caps functions at 60s).
-- Long runs survive function recycling: the engine loop releases its `run_leases` row when the invocation freezes/dies, and any subsequent API call (dashboard refresh, SSE reconnect, `GET /api/runs/[id]`) re-attaches and continues. Very long single-node LLM calls should keep `DEVFORGE_NODE_TIMEOUT_MS` under your plan's max function duration.
-- Supabase free tier is sufficient for development; a full deterministic run writes ~1–2 MB of rows + ~1 MB of Storage objects.
+**Important:** Vercel serves the UI and API only. It does not execute agent stages. Do not rely on API requests, SSE connections, or Vercel function duration to keep a build alive.
 
+## Running the queue worker with GitHub Actions
+
+This project uses an **on-demand GitHub Actions runner** instead of an always-on paid background worker. When a run is queued, resumed, or approved, the Vercel API dispatches the workflow. The runner polls Supabase, executes queued runs, and exits after the queue is idle.
+
+1. Merge the worker implementation to the repository's default branch (`main`) after CI passes. GitHub requires a `workflow_dispatch` workflow to exist on the default branch before the dispatch API can start it.
+2. In GitHub → repository **Settings → Secrets and variables → Actions**, add:
+   - `SUPABASE_URL` — the same Supabase project URL used by Vercel.
+   - `SUPABASE_SERVICE_ROLE_KEY` — the same server-only service-role secret used by Vercel.
+   - Optional provider secrets: `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`.
+   - Optional `DEVFORGE_PUBLISH_TOKEN` if generated projects should be published to GitHub.
+3. Create a **fine-grained GitHub personal access token** for this repository with **Actions: Read and write** permission. Add it to Vercel as `GITHUB_ACTIONS_TOKEN` (Production + Preview as needed). Optionally set `DEVFORGE_GITHUB_REPOSITORY` to `drashyavegda/DevForge-AI`; otherwise this is the default.
+4. Redeploy Vercel. Create a small test project and confirm the GitHub Actions workflow starts and its logs show workflow stages advancing.
+
+The workflow uses a standard Ubuntu runner, not a larger runner. Standard runners are free for public repositories. Private repositories consume the account's included GitHub compute allowance; runs may be blocked after that allowance is exhausted if no payment method is configured. Check GitHub's current Actions billing documentation before relying on it for frequent long runs. Each workflow job has a six-hour maximum, so a single run cannot exceed that runner limit. This is not an always-on service: if GitHub Actions is disabled, the token is missing, or the usage allowance is exhausted, queued runs will wait until the worker can be dispatched.
+
+Never put the Supabase service-role key or GitHub token in a `NEXT_PUBLIC_*` variable or expose either to the browser.
 ## API surface
 
 | Endpoint | Method | Purpose |

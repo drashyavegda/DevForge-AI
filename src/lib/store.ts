@@ -319,6 +319,36 @@ export async function listRunsForProject(projectId: string): Promise<RunSummary[
   return (data ?? []).map((r) => rowToRunSummary(r as RunRow));
 }
 
+/** Queue scan for the persistent worker. Queued work is always prioritized;
+ * only expired/unleased running rows are considered for crash recovery. This
+ * prevents the oldest healthy runs from occupying every poll batch forever. */
+export async function listRunnableRunIds(limit = 3): Promise<string[]> {
+  const sb = getSupabase();
+  const safeLimit = Math.max(1, Math.min(limit, 20));
+  const { data: queued, error: queuedError } = await sb.from("runs").select("id")
+    .eq("status", "queued")
+    .order("started_at", { ascending: true })
+    .limit(safeLimit);
+  if (queuedError) throw new Error(`Supabase listRunnableRunIds(queued): ${queuedError.message}`);
+
+  const ids = (queued ?? []).map((row) => String(row.id));
+  if (ids.length >= safeLimit) return ids;
+
+  const { data: running, error: runningError } = await sb.from("runs").select("id")
+    .eq("status", "running")
+    .order("started_at", { ascending: true })
+    .limit(safeLimit * 4);
+  if (runningError) throw new Error(`Supabase listRunnableRunIds(running): ${runningError.message}`);
+
+  for (const row of running ?? []) {
+    if (ids.length >= safeLimit) break;
+    const id = String(row.id);
+    if (await leaseActive(id)) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
 /**
  * Update scalar run fields (and optionally FULL replacements of nodes /
  * agentStatus / agentLastAction). Parallel wave-completion writes must

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────
-// DevForge AI — orchestration engine (Supabase-persisted, serverless-safe)
+// DevForge AI — orchestration engine (Supabase-persisted, worker-driven)
 //
 // A graph-based workflow engine with:
 //   • real state transitions persisted to Supabase (resumable)
@@ -8,22 +8,16 @@
 //   • pause / resume / cancel / human-approval control surface
 //   • append-only event log (Postgres) streamed over SSE
 //
-// SERVERLESS DESIGN — one writer per run, always resumable:
-//   • Exactly one engine loop runs per run at a time, guarded by a
-//     lease row (devforge_try_acquire_lease RPC, TTL + renewal). Any
-//     API invocation (SSE connect, run GET, control action) can
-//     re-attach the loop when the lease is free — so a frozen or
-//     killed serverless instance never bricks a run.
-//   • Gate states (paused / awaiting_approval) make the loop EXIT and
-//     release the lease; the control surface re-attaches on approve /
-//     resume. No invocation is held hostage by a waiting gate.
-//   • If an instance dies mid-node, the lease expires and the next
-//     attacher re-queues stale "running" nodes (attempts preserved, so
-//     retry limits still hold). Nodes are idempotent by construction.
-//   • Parallel wave completions write through atomic JSONB-merge RPCs —
-//     no read-modify-write clobbering across instances.
-//
-// It is deliberately NOT a "nine prompts in parallel" fake: every
+// PERSISTENT WORKER DESIGN — one writer per run:
+ //   • A long-lived Node worker polls the durable Supabase run queue.
+ //   • Each run is protected by a database lease with a TTL heartbeat.
+ //   • Worker restarts recover stale "running" nodes after lease expiry.
+ //   • API routes never own long-running stage execution.
+ //   • Pause/approval gates release the lease; the worker resumes after
+ //     the control surface moves the run back to "running".
+ //   • Parallel wave completions use atomic JSONB-merge RPCs.
+ //
+ // It is deliberately NOT a "nine prompts in parallel" fake: every
 // node delegates to a specialized agent, consumes upstream structured
 // artifacts, and its output feeds the next node.
 // ─────────────────────────────────────────────────────────────
@@ -115,18 +109,18 @@ export async function isRunLoopActiveAnywhere(runId: string): Promise<boolean> {
 
 /**
  * Attach the engine loop to a run if (and only if) it should be running
- * and no instance owns the lease yet. Idempotent & safe to call from any
- * API route (this is the serverless re-attach point).
+ * and no process owns the lease yet. Called by the persistent worker;
+ * API routes only enqueue runs and never execute workflow stages.
  */
 export async function startRun(runId: string): Promise<void> {
   if (activeRuns.has(runId)) return; // loop already active in this process
-  // Cheap lease probe FIRST — idle re-attach attempts from polling clients
-  // cost one RPC and nothing else while a healthy owner holds the lease.
+  // Cheap lease probe FIRST — repeated worker polls cost one RPC while
+  // a healthy worker already owns the run.
   if (await isRunLoopActiveAnywhere(runId)) return; // another instance owns it
 
   const run = await store.getRun(runId);
   if (!run) throw new Error("Run not found");
-  if (!["queued", "paused", "running"].includes(run.status)) return;
+  if (!["queued", "running"].includes(run.status)) return;
 
   const owner = newId("eng");
   const acquired = await store.tryAcquireLease(runId, owner, LEASE_TTL_SEC);
@@ -511,8 +505,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
       const agents = Object.fromEntries(Object.entries(run.agentStatus).map(([k, v]) => [k, v === "waiting" ? "working" : v])) as RunState["agentStatus"];
       await store.updateRun(runId, { agentStatus: agents });
       await emitEvent(runId, { type: "run_resumed", agent: "system", title: "Run resumed" });
-      // Re-attach the loop (it exited when the pause landed / instance froze).
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Resumed." };
     }
     case "cancel": {
@@ -537,8 +530,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
         approvalResolvedFor: [...(run.approvalResolvedFor ?? []), approval.nodeId],
       });
       await emitEvent(runId, { type: "approval_resolved", agent: "ceo", nodeId: approval.nodeId, title: `Approved: ${approval.title}`, detail: "Pipeline continuing." });
-      // The gate released the loop — re-attach it.
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Approved." };
     }
     case "request_changes": {
@@ -567,7 +559,7 @@ export async function control(runId: string, action: RunControlAction, feedback?
         title: "Changes requested — architecture rework",
         detail: feedback ? `User feedback: ${feedback.slice(0, 300)}` : "Architect will revise the blueprint.",
       });
-      void startRun(runId);
+      // The persistent worker will pick up this now-runnable run.
       return { ok: true, message: "Architecture rework queued." };
     }
   }
