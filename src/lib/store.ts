@@ -332,7 +332,9 @@ export async function listRunnableRunIds(limit = 3): Promise<string[]> {
   if (queuedError) throw new Error(`Supabase listRunnableRunIds(queued): ${queuedError.message}`);
 
   const ids = (queued ?? []).map((row) => String(row.id));
-  if (ids.length >= safeLimit) return ids;
+  // Never let stale "running" rows block freshly queued work. Checking
+  // leases is an RPC per row and can be slow; queued work must start first.
+  if (ids.length > 0) return ids;
 
   const { data: running, error: runningError } = await sb.from("runs").select("id")
     .eq("status", "running")
