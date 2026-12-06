@@ -113,18 +113,19 @@ export async function isRunLoopActiveAnywhere(runId: string): Promise<boolean> {
  * API routes only enqueue runs and never execute workflow stages.
  */
 export async function startRun(runId: string): Promise<void> {
-  if (activeRuns.has(runId)) return; // loop already active in this process
+  if (activeRuns.has(runId)) { console.log(`[engine] ${runId}: already active in this process.`); return; } // loop already active in this process
   // Cheap lease probe FIRST — repeated worker polls cost one RPC while
   // a healthy worker already owns the run.
-  if (await isRunLoopActiveAnywhere(runId)) return; // another instance owns it
+  if (await isRunLoopActiveAnywhere(runId)) { console.log(`[engine] ${runId}: database lease is already active; skipping duplicate start.`); return; } // another instance owns it
 
   const run = await store.getRun(runId);
-  if (!run) throw new Error("Run not found");
-  if (!["queued", "running"].includes(run.status)) return;
+  if (!run) throw new Error(`Run ${runId} not found in the worker Supabase database`);
+  console.log(`[engine] ${runId}: loaded run with status "${run.status}".`);
+  if (!["queued", "running"].includes(run.status)) { console.log(`[engine] ${runId}: status is not runnable; skipping.`); return; }
 
   const owner = newId("eng");
   const acquired = await store.tryAcquireLease(runId, owner, LEASE_TTL_SEC);
-  if (!acquired) return; // lost the race — the winner is running it
+  if (!acquired) { console.log(`[engine] ${runId}: lease acquisition failed; another worker may own it.`); return; } // lost the race — the winner is running it
 
   // Crash recovery: stages left "running" by a dead instance go back to
   // pending (attempts preserved so retry limits still hold).
@@ -139,6 +140,7 @@ export async function startRun(runId: string): Promise<void> {
   if (recovered) await store.updateRun(runId, { nodes });
   if (run.status !== "running") await store.updateRun(runId, { status: "running" });
   await store.updateProject(run.projectId, { status: "building", latestRunId: runId });
+  console.log(`[engine] ${runId}: lease acquired; launching runLoop for project ${run.projectId}.`);
 
   void runLoop(runId, owner).catch(async (err) => {
     await emitEvent(runId, { type: "error", agent: "system", title: "Engine crash", detail: String(err) }).catch(() => {});
@@ -148,6 +150,7 @@ export async function startRun(runId: string): Promise<void> {
 
 async function runLoop(runId: string, owner: string): Promise<void> {
   activeRuns.set(runId, { owner, controllers: new Map() });
+  console.log(`[engine] ${runId}: runLoop entered.`);
 
   // Lease heartbeat: if renewal ever fails, another instance took over —
   // this loop must stop to preserve the single-writer invariant.
