@@ -10,7 +10,9 @@ let idlePolls = 0;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function pollOnce(): Promise<void> {
+  console.log("[worker] Scanning Supabase queue...");
   const ids = await listRunnableRunIds(BATCH_SIZE);
+  console.log(`[worker] Queue scan found ${ids.length} runnable run(s).`);
   for (const id of ids) {
     try {
       await startRun(id);
