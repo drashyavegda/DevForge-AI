@@ -12,11 +12,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function pollOnce(): Promise<void> {
   console.log("[worker] Scanning Supabase queue...");
   const ids = await listRunnableRunIds(BATCH_SIZE);
-  console.log(`[worker] Queue scan found ${ids.length} runnable run(s).`);
+  console.log(`[worker] Queue scan found ${ids.length} runnable run(s): ${ids.join(", ") || "(none)"}`);
   for (const id of ids) {
     try {
+      const before = await getRunStatus(id);
+      console.log(`[worker] Dispatching ${id}; status before startRun: ${before ?? "missing"}.`);
       await startRun(id);
-      trackedRuns.add(id);
+      const after = await getRunStatus(id);
+      console.log(`[worker] startRun returned for ${id}; status after: ${after ?? "missing"}.`);
+      if (after === "running" || after === "queued") trackedRuns.add(id);
     } catch (error) {
       console.error(`[worker] Could not start run ${id}:`, error);
     }
