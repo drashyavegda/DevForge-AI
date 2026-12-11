@@ -113,7 +113,7 @@ export async function isRunLoopActiveAnywhere(runId: string): Promise<boolean> {
  * and no process owns the lease yet. Called by the persistent worker;
  * API routes only enqueue runs and never execute workflow stages.
  */
-export async function startRun(runId: string): Promise<void> {
+export async function startRun(runId: string, waitForCompletion = false): Promise<void> {
   if (activeRuns.has(runId)) { console.log(`[engine] ${runId}: already active in this process.`); return; } // loop already active in this process
   // Cheap lease probe FIRST — repeated worker polls cost one RPC while
   // a healthy worker already owns the run.
@@ -143,16 +143,15 @@ export async function startRun(runId: string): Promise<void> {
   await store.updateProject(run.projectId, { status: "building", latestRunId: runId });
   console.log(`[engine] ${runId}: lease acquired; launching runLoop for project ${run.projectId}.`);
 
-  // Keep the Actions worker process alive until this run reaches a gate or
-  // terminal state. Detaching this promise lets the worker's idle loop exit
-  // while the engine is still executing, killing the run with the runner.
-  try {
-    await runLoop(runId, owner);
-  } catch (err) {
+  // API callers retain the non-blocking behavior. The external Actions worker
+  // opts in to waiting so its process stays alive for the full workflow.
+  const loop = runLoop(runId, owner).catch(async (err) => {
     console.error(`[engine] ${runId}: runLoop crashed:`, err);
     await emitEvent(runId, { type: "error", agent: "system", title: "Engine crash", detail: String(err) }).catch(() => {});
     await finalize(runId, "failed", String(err)).catch(() => {});
-  }
+  });
+  if (waitForCompletion) await loop;
+  else void loop;
 }
 
 async function runLoop(runId: string, owner: string): Promise<void> {
