@@ -17,7 +17,7 @@ async function pollOnce(): Promise<void> {
     try {
       const before = await getRunStatus(id);
       console.log(`[worker] Dispatching ${id}; status before startRun: ${before ?? "missing"}.`);
-      await startRun(id);
+      await startRun(id, true);
       const after = await getRunStatus(id);
       console.log(`[worker] startRun returned for ${id}; status after: ${after ?? "missing"}.`);
       if (after === "running" || after === "queued") trackedRuns.add(id);

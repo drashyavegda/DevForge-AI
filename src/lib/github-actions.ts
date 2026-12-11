@@ -1,6 +1,10 @@
 const REPOSITORY = process.env.DEVFORGE_GITHUB_REPOSITORY || "drashyavegda/DevForge-AI";
 const WORKFLOW = "devforge-worker.yml";
 
+export function workerDispatchConfigured(): boolean {
+  return !!process.env.GITHUB_ACTIONS_TOKEN;
+}
+
 /**
  * Ask GitHub Actions to process the Supabase queue. The token stays server-side.
  * Configure a fine-grained token with Actions: Read and write for this repo.

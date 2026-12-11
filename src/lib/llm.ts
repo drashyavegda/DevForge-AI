@@ -141,10 +141,7 @@ export async function chatJSON<T>(
         lastErr instanceof LlmError
           ? lastErr.retryable
           : /abort|ECONNRESET|ETIMEDOUT|fetch failed|429|5\d\d/i.test(lastErr.message);
-      if (!retryable && !(lastErr instanceof LlmError && lastErr.retryable)) {
-        // schema failures are retryable (model may fix itself); hard config errors are not
-      }
-      if (attempt === maxRetries) break;
+      if (!retryable || attempt === maxRetries) break;
     }
   }
   throw new LlmError(`LLM call failed after retries: ${lastErr.message}`, false);

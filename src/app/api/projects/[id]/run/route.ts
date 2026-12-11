@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getProject } from "@/lib/store";
+import { getProject, getRun } from "@/lib/store";
 import { jsonError } from "@/lib/validation";
 import { supabaseConfigured } from "@/lib/supabase";
 import { errorResponse } from "@/lib/api-error";
@@ -19,13 +19,27 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const project = await getProject(params.id);
   if (!project) return jsonError("Project not found", 404);
 
-  const active = await getActiveRunForProject(project.id);
-  if (active) return jsonError(`Project already has an active run (${active.id}: ${active.status}).`, 409);
+  let retryWorker = false;
+  try {
+    const body = await req.json();
+    retryWorker = !!(body && typeof body === "object" && (body as { retryWorker?: unknown }).retryWorker === true);
+  } catch { /* empty body starts a new run */ }
 
-  const created = await createRunForProject(project);
-  // Queue the run, then ask GitHub Actions to process it outside Vercel.
-  await dispatchDevForgeWorker();
-  return NextResponse.json({ run: created }, { status: 201 });
+  const active = await getActiveRunForProject(project.id);
+  if (active && (!retryWorker || !["queued", "running"].includes(active.status))) {
+    return jsonError(`Project already has an active run (${active.id}: ${active.status}).`, 409);
+  }
+  const run = active ? await getRun(active.id) : await createRunForProject(project);
+  if (!run) return jsonError("Queued run not found. Refresh the project and try again.", 404);
+  let workerDispatch: { ok: boolean; error?: string } = { ok: false };
+  try {
+    await dispatchDevForgeWorker();
+    workerDispatch = { ok: true };
+  } catch (error) {
+    workerDispatch.error = error instanceof Error ? error.message : String(error);
+    console.error(`[api:projects/[id]/run] Worker dispatch deferred: ${workerDispatch.error}`);
+  }
+  return NextResponse.json({ run, workerDispatch }, { status: 202 });
   } catch (e) {
     return errorResponse("projects/[id]/run#POST", e);
   }

@@ -97,7 +97,10 @@ function Workspace() {
     setControlBusy(action);
     setError(null);
     try {
-      await apiPost(`/api/runs/${runId}/control`, { action, feedback: feedbackText });
+      const result = await apiPost<{ workerDispatch?: { ok: boolean; error?: string } }>(`/api/runs/${runId}/control`, { action, feedback: feedbackText });
+      if (result.workerDispatch && !result.workerDispatch.ok) {
+        setError(`Run state updated, but worker dispatch failed: ${result.workerDispatch.error ?? "unknown error"}. Use Wake worker to retry.`);
+      }
       if (action === "approve") setChangesModal(false);
       await new Promise((r) => setTimeout(r, 350));
       await refreshRun();
@@ -175,6 +178,20 @@ function Workspace() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {(run?.status === "queued" || run?.status === "running") && (
+                <button className="btn-primary !px-3 !py-1.5 text-xs" disabled={controlBusy === "worker"}
+                  onClick={async () => {
+                    setControlBusy("worker"); setError(null);
+                    try {
+                      const res = await apiPost<{ run: RunState }>(`/api/projects/${projectId}/run`, { retryWorker: true });
+                      setRunId(res.run.id); await refreshRun();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not wake the worker");
+                    } finally { setControlBusy(null); }
+                  }}>
+                  {controlBusy === "worker" ? <Loader2 className="animate-spin" size={13} /> : <Play size={13} />} Wake worker
+                </button>
+              )}
               {isActive && run && (
                 <>
                   {run.status === "paused" ? (

@@ -21,7 +21,7 @@ function samplePayloadFor(plan: ProjectPlan): { plural: string; payload: Record<
     if (f.type === "number") payload[f.name] = 10;
     else if (f.type === "date") payload[f.name] = "2024-01-15";
     else if (f.type === "enum") payload[f.name] = (f.enumValues ?? ["value"])[0];
-    else if (f.type === "boolean") payload[f.name] = "true";
+    else if (f.type === "boolean") payload[f.name] = true;
     else payload[f.name] = "QA smoke record";
   }
   return { plural: entity.plural, payload };
