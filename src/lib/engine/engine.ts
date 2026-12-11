@@ -143,10 +143,16 @@ export async function startRun(runId: string): Promise<void> {
   await store.updateProject(run.projectId, { status: "building", latestRunId: runId });
   console.log(`[engine] ${runId}: lease acquired; launching runLoop for project ${run.projectId}.`);
 
-  void runLoop(runId, owner).catch(async (err) => {
+  // Keep the Actions worker process alive until this run reaches a gate or
+  // terminal state. Detaching this promise lets the worker's idle loop exit
+  // while the engine is still executing, killing the run with the runner.
+  try {
+    await runLoop(runId, owner);
+  } catch (err) {
+    console.error(`[engine] ${runId}: runLoop crashed:`, err);
     await emitEvent(runId, { type: "error", agent: "system", title: "Engine crash", detail: String(err) }).catch(() => {});
     await finalize(runId, "failed", String(err)).catch(() => {});
-  });
+  }
 }
 
 async function runLoop(runId: string, owner: string): Promise<void> {
