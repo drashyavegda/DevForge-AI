@@ -19,9 +19,13 @@ export function useRunStream(runId: string | null, onTerminal?: () => void): Run
   const terminalFired = useRef(false);
 
   useEffect(() => {
-    if (!runId) return;
-    terminalFired.current = false;
+    // Never leak the previous run's timeline/state into a newly selected run.
+    setEvents([]);
+    setRunState(null);
+    setConnected(false);
     setDone(false);
+    terminalFired.current = false;
+    if (!runId) return;
     const es = new EventSource(`/api/runs/${runId}/events`);
     esRef.current = es;
 
