@@ -91,7 +91,7 @@ cp .env.example .env.local
 **Supabase is required** (the platform has no local-disk persistence by design):
 
 1. Create a free project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** and run the contents of [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) — it creates all tables, SQL functions, RLS policies and the private `devforge` Storage bucket. (Or use the CLI: `supabase link && supabase db push`.)
+2. Open **SQL Editor** and run [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql), then [`supabase/migrations/0002_service_role_grants.sql`](supabase/migrations/0002_service_role_grants.sql). The first creates the schema; the second reapplies the server-role grants needed by existing projects. (Or use the CLI: `supabase link && supabase db push`.)
 3. In **Project Settings → API**, copy the project URL and the `service_role` key into `.env.local`:
    ```
    SUPABASE_URL=https://YOUR-REF.supabase.co
@@ -119,7 +119,7 @@ Without Supabase credentials every data endpoint returns a clear 503 with setup 
 
 ### Environment variables (`.env.example`)
 
-**Required:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never use a `NEXT_PUBLIC_` prefix). **Optional:** LLM providers (`OPENAI_API_KEY` + `OPENAI_BASE_URL`/`OPENAI_MODEL`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), `GITHUB_TOKEN` (publish button). Tuning: `DEVFORGE_MAX_DEBUG_CYCLES` (3), `DEVFORGE_NODE_TIMEOUT_MS` (240000), `DEVFORGE_LEASE_TTL_SEC` (30), `DEVFORGE_WORKER_POLL_MS` (2500), `DEVFORGE_TMP_DIR`, `DEVFORGE_RATE_LIMIT_PER_MIN` (30). `DEVFORGE_DATA_DIR` is gone — all persistence is Supabase.
+**Required:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GITHUB_ACTIONS_TOKEN` (fine-grained GitHub token with Actions: Read and write; starts the external worker). Keep these server-side — never use a `NEXT_PUBLIC_` prefix. **Optional:** LLM providers (`OPENAI_API_KEY` + `OPENAI_BASE_URL`/`OPENAI_MODEL`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), `GITHUB_TOKEN` (publish button). Tuning: `DEVFORGE_MAX_DEBUG_CYCLES` (3), `DEVFORGE_NODE_TIMEOUT_MS` (240000), `DEVFORGE_LEASE_TTL_SEC` (30), `DEVFORGE_WORKER_POLL_MS` (2500), `DEVFORGE_TMP_DIR`, `DEVFORGE_RATE_LIMIT_PER_MIN` (30). `DEVFORGE_DATA_DIR` is gone — all persistence is Supabase.
 
 ## Deploying the web app to Vercel
 

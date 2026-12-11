@@ -3,7 +3,7 @@
 // DevForge AI — deployment smoke test (zero dependencies).
 //
 // Verifies a LIVE deployment end-to-end:
-//   1. GET  /api/health              → supabase configured
+//   1. GET  /api/health              → Supabase reachable + worker configured
 //   2. POST /api/projects            → demo project + autoStart run
 //   3. GET  /api/runs/[id]           → poll until terminal
 //   4. GET  /api/projects/[id]/files → 21 generated files + ZIP artifact
@@ -47,6 +47,7 @@ console.log(`DevForge AI smoke test → ${BASE}\n`);
   ok("GET /api/health → 200", res.status === 200, `status ${res.status}`);
   ok("database: supabase configured", body?.integrations?.database?.includes("configured"), body?.integrations?.database ?? "missing");
   ok("engine reports a mode", !!body?.engine?.mode, body?.engine?.mode);
+  ok("worker dispatch configured", body?.integrations?.worker === "configured", body?.integrations?.worker ?? "missing");
 }
 
 // 2. Create project (demo idea, auto-start)
@@ -73,7 +74,7 @@ let runId = null;
 
 // 3. Poll the run to a terminal state
 if (runId) {
-  const deadline = Date.now() + 240_000;
+  const deadline = Date.now() + 20 * 60_000;
   let run = null;
   while (Date.now() < deadline) {
     const res = await fetch(`${BASE}/api/runs/${runId}`);
