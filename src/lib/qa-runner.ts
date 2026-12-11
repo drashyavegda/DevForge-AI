@@ -2,7 +2,7 @@
 // DevForge AI — QA execution harness
 // Runs REAL checks against generated projects:
 //   1. syntax check   → node --check on every JS file
-//   2. unit tests     → node --test tests/
+//   2. unit tests     → node --test
 //   3. boot check     → spawn the server, hit /api/health, do a real
 //                        CRUD round-trip, then kill the process group
 // All child processes run with a timeout, an abort signal and in a
@@ -32,6 +32,16 @@ function walkCode(dir: string, acc: string[] = [], prefix = ""): string[] {
   return acc;
 }
 
+// Generated code is untrusted: do not give subprocesses platform credentials.
+// This is environment minimization, not an OS/network sandbox.
+function childEnvironment(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "test" };
+  for (const key of ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "SystemRoot", "WINDIR"]) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return { ...env, ...extra, NODE_NO_WARNINGS: "1" };
+}
+
 interface RunOpts {
   cwd: string;
   args: string[];
@@ -48,7 +58,7 @@ function runChild(opts: RunOpts): Promise<{ code: number | null; stdout: string;
     }
     const child = spawn(process.execPath, opts.args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env, NODE_NO_WARNINGS: "1" },
+      env: childEnvironment(opts.env),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32", // own process group so we can kill trees
     });
@@ -147,10 +157,17 @@ export async function runUnitTests(projectDir: string, opts: { timeoutMs?: numbe
       failures: [{ file: "tests/", message: "Test suite missing" }],
     };
   }
+  // Node 22 treats a directory argument as a module, unlike Node 20.
+  // Discover actual test files explicitly; never report a missing suite as passing.
+  const testFiles = walkCode(testsDir).filter((file) => /(?:^|[.\-_])test\.(?:js|cjs|mjs)$/.test(path.basename(file))).sort();
+  if (testFiles.length === 0) return {
+    check: { name: "Unit tests", type: "unit-test", passed: false, detail: "No test files found in tests/." },
+    failures: [{ file: "tests/", message: "Test suite missing" }],
+  };
   const started = Date.now();
   const res = await runChild({
     cwd: projectDir,
-    args: ["--test", "tests/"],
+    args: ["--test", ...testFiles.map((file) => path.relative(projectDir, file))],
     timeoutMs: opts.timeoutMs ?? 90000,
     signal: opts.signal,
   });
@@ -224,7 +241,7 @@ export async function bootCheck(projectDir: string, opts: { timeoutMs?: number; 
 
   const child = spawn(process.execPath, [entry], {
     cwd: projectDir,
-    env: { ...process.env, PORT: String(port), DATA_DIR: tmpData, NODE_NO_WARNINGS: "1" },
+    env: childEnvironment({ PORT: String(port), DATA_DIR: tmpData }),
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
   });

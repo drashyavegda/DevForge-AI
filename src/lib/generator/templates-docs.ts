@@ -55,7 +55,7 @@ node server/index.js
 Run the test suite (uses the built-in \`node:test\` runner):
 
 \`\`\`bash
-npm test        # or: node --test tests/
+npm test        # or: node --test
 \`\`\`
 
 ### Environment variables

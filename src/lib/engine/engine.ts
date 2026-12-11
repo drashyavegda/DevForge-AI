@@ -74,7 +74,7 @@ export async function createRunForProject(project: Project): Promise<RunState> {
     projectId: project.id,
     status: "queued",
     mode: cfg ? "live-llm" : "deterministic",
-    llmProvider: cfg?.provider,
+    llmProvider: cfg?.name,
     llmModel: cfg?.model,
     startedAt: new Date().toISOString(),
     nodes: Object.fromEntries(
@@ -174,6 +174,16 @@ async function runLoop(runId: string, owner: string): Promise<void> {
   (renewTimer as unknown as { unref?: () => void }).unref?.();
 
   try {
+    // The worker executes calls, so its configuration is authoritative.
+    const workerConfig = getLlmConfig();
+    if (process.env.DEVFORGE_REQUIRE_LLM === "1" && !workerConfig) {
+      throw new Error("Worker has no AI provider configured; set a provider key in GitHub Actions secrets.");
+    }
+    await store.updateRun(runId, {
+      mode: workerConfig ? "live-llm" : "deterministic",
+      llmProvider: workerConfig?.name,
+      llmModel: workerConfig?.model,
+    });
     // "Run started" is emitted only for a genuinely fresh run — crash
     // re-attaches (attempts > 0) must not duplicate the announcement.
     const initial = await store.getRun(runId);
@@ -237,7 +247,15 @@ async function runLoop(runId: string, owner: string): Promise<void> {
         const all = Object.values(run.nodes);
         const settled = all.every((n) => n.status === "completed" || n.status === "skipped");
         if (settled) {
-          await finalize(runId, "completed");
+          const mandatory = NODES.filter((n) => n.id !== "fix");
+          const qa = run.artifacts.qa?.payload as { verdict?: string; checks?: { type: string; passed: boolean }[] } | undefined;
+          const requiredChecks = ["structure", "syntax", "unit-test", "boot"];
+          const qaPassed = qa?.verdict === "pass" && requiredChecks.every((type) => qa.checks?.some((c) => c.type === type && c.passed));
+          if (!mandatory.every((n) => run.nodes[n.id]?.status === "completed") || !qaPassed || !run.artifacts.deliver) {
+            await finalize(runId, "failed", "Required workflow stages, QA checks, or delivery are missing or failed.");
+          } else {
+            await finalize(runId, "completed");
+          }
         } else {
           const stuck = all.filter((n) => n.status === "pending" || n.status === "failed").map((n) => n.nodeId);
           await finalize(runId, "failed", `Workflow could not reach a terminal state. Stuck/failed nodes: ${stuck.join(", ")}`);
@@ -371,7 +389,7 @@ async function executeNode(runId: string, nodeId: WorkflowNodeId): Promise<void>
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const current = await store.getRun(runId);
-    const cancelled = current?.cancelRequested || ctrl.signal.aborted;
+    const cancelled = current?.cancelRequested || current?.status === "cancelled";
     if (cancelled && current) {
       await store.mergeRunJson(runId, "nodes", {
         [nodeId]: { ...current.nodes[nodeId], status: "failed", error: "Cancelled", finishedAt: new Date().toISOString() },

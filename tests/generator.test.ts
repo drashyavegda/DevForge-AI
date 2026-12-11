@@ -71,7 +71,7 @@ describe("project generator", () => {
 
   it("generated test suite passes for real (node --test)", () => {
     const { outDir } = generate("Build a personal finance app to track expenses and budgets");
-    const out = execFileSync(process.execPath, ["--test", "tests/"], { cwd: outDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+    const out = execFileSync(process.execPath, ["--test"], { cwd: outDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_NO_WARNINGS: "1" } });
     expect(out).toMatch(/^# pass \d+$/m);
     expect(out).toMatch(/^# fail 0$/m);
     const pass = Number(out.match(/^# pass (\d+)$/m)?.[1] ?? 0);

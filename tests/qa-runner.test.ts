@@ -66,6 +66,13 @@ describe("QA runner", () => {
     expect(check.detail).toMatch(/No tests/);
   });
 
+  it("rejects a tests directory with no discoverable test files", async () => {
+    const dir = project({ "tests/helper.js": "module.exports = 1;" });
+    const { check } = await runUnitTests(dir);
+    expect(check.passed).toBe(false);
+    expect(check.detail).toMatch(/No test files/);
+  });
+
   it("all-green suites report pass with real counts", async () => {
     const dir = project({
       "tests/ok.test.js": [

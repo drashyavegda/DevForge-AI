@@ -20,6 +20,7 @@ async function pollOnce(): Promise<void> {
       await startRun(id, true);
       const after = await getRunStatus(id);
       console.log(`[worker] startRun returned for ${id}; status after: ${after ?? "missing"}.`);
+      if (after === "failed") process.exitCode = 1;
       if (after === "running" || after === "queued") trackedRuns.add(id);
     } catch (error) {
       console.error(`[worker] Could not start run ${id}:`, error);

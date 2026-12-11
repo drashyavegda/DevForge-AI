@@ -148,11 +148,7 @@ export const fixHandler: NodeHandler = async (ctx): Promise<NodeResult> => {
   }
 
   if (applied.length === 0) {
-    return {
-      payload: { explanation: fix.explanation, patches: [] },
-      summary: `Repair produced no applicable patches. Explanation: ${truncate(fix.explanation, 160)}`,
-      mode: res.mode,
-    };
+    throw new Error(`Repair produced no applicable patches: ${truncate(fix.explanation, 160)}`);
   }
 
   await ctx.saveFiles(currentFiles.map((f) => ({ path: f.path, content: f.content, kind: f.kind })));

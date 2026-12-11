@@ -411,3 +411,37 @@ describe("graph resolution logic", () => {
     }
   });
 });
+
+
+it("marks an authenticated-provider failure as failed rather than delivering fallback output", async () => {
+  process.env.DEVFORGE_LLM_PROVIDER = "groq";
+  process.env.GROQ_API_KEY = "fake-key-for-test";
+  resetLlmConfigCache();
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("invalid", { status: 401 }));
+  try {
+    const project = await createDemoProject();
+    const run = await engine.createRunForProject(project);
+    await engine.startRun(run.id, true);
+    const finished = await store.getRun(run.id);
+    expect(finished?.status).toBe("failed");
+    const failedNode = Object.values(finished?.nodes ?? {}).find((node) => node.status === "failed");
+    expect(failedNode?.error).toContain("groq HTTP 401");
+    expect(finished?.usage.llmErrors).toBeGreaterThan(0);
+    expect(finished?.artifacts.deliver).toBeUndefined();
+  } finally {
+    fetchSpy.mockRestore();
+    delete process.env.DEVFORGE_LLM_PROVIDER; delete process.env.GROQ_API_KEY;
+    resetLlmConfigCache();
+  }
+}, 120000);
+
+it("does not report success when mandatory stages are skipped and QA is absent", async () => {
+  const project = await createDemoProject();
+  const run = await engine.createRunForProject(project);
+  const nodes = Object.fromEntries(Object.entries(run.nodes).map(([id, node]) => [id, { ...node, status: "skipped" as const }]));
+  await store.updateRun(run.id, { nodes });
+  await engine.startRun(run.id, true);
+  const finished = await store.getRun(run.id);
+  expect(finished?.status).toBe("failed");
+  expect(finished?.artifacts.deliver).toBeUndefined();
+}, 120000);
