@@ -90,6 +90,7 @@ export async function createRunForProject(project: Project): Promise<RunState> {
     agentLastAction: Object.fromEntries(AGENTS.map((a) => [a, "Awaiting work"])) as Record<AgentId, string>,
   };
   await store.createRun(run);
+  await store.updateProject(project.id, { status: "building", latestRunId: run.id });
   return run;
 }
 
@@ -329,6 +330,19 @@ async function executeNode(runId: string, nodeId: WorkflowNodeId): Promise<void>
     await markTasks(runId, nodeId, "done");
     await emitEvent(runId, { type: "node_completed", agent: def.agent, nodeId, title: `${def.label} — completed`, detail: result.summary, data: { durationMs, mode: result.mode } });
 
+    // A repair invalidates the previous QA result and schedules real QA again.
+    if (nodeId === "fix") {
+      await store.deleteArtifacts(runId, ["qa"]);
+      const afterRepair = await store.getRun(runId);
+      const qaNode = afterRepair?.nodes.qa;
+      if (qaNode) await store.mergeRunJson(runId, "nodes", {
+        qa: { ...qaNode, status: "pending", startedAt: null, finishedAt: null, durationMs: null, error: null },
+      });
+      await emitEvent(runId, { type: "agent_message", agent: "developer", nodeId: "fix",
+        title: "Repair complete — QA requeued",
+        detail: "Previous QA report invalidated; QA will verify the patched files." });
+    }
+
     // Human-in-the-loop gate: architecture approval (opt-in per project).
     // Fires on every architecture completion while no approval is pending,
     // so a "request changes" rework gets re-approved too.
@@ -423,6 +437,15 @@ async function postNodeChecks(runId: string): Promise<boolean> {
       );
       return true;
     }
+    // Reuse the repair node for another bounded cycle after QA fails again.
+    if (run.nodes.qa?.status === "completed" && run.nodes.fix?.status === "completed") {
+      await store.deleteArtifacts(runId, ["fix"]);
+      await store.mergeRunJson(runId, "nodes", { fix: {
+        ...run.nodes.fix, status: "pending", attempts: 0, startedAt: null,
+        finishedAt: null, durationMs: null, error: null,
+      } });
+      await markTasks(runId, "fix", "todo");
+    }
     // else: fix edge will fire
   }
 
@@ -513,7 +536,8 @@ export async function control(runId: string, action: RunControlAction, feedback?
     }
     case "cancel": {
       if (["completed", "failed", "cancelled"].includes(run.status)) return { ok: false, message: `Run already ${run.status}.` };
-      await store.updateRun(runId, { cancelRequested: true, status: run.status === "queued" ? "cancelled" : run.status });
+      // Leave queued runs non-terminal until finalize writes finishedAt/project status.
+      await store.updateRun(runId, { cancelRequested: true });
       void (async () => {
         await abortAll(runId);
         const current = await store.getRun(runId);
@@ -595,7 +619,7 @@ async function buildArchitectureApprovalDetails(runId: string): Promise<string> 
   return `${art.summary}\n\n${stack}\n${decisions ? "\nKey decisions:\n" + decisions : ""}`;
 }
 
-async function markTasks(runId: string, nodeId: WorkflowNodeId, status: "in_progress" | "done") {
+async function markTasks(runId: string, nodeId: WorkflowNodeId, status: "todo" | "in_progress" | "done") {
   const run = await store.getRun(runId);
   if (!run) return;
   const planning = run.artifacts.planning?.payload as { tasks?: { id: string; nodeId?: string; status?: string }[] } | undefined;

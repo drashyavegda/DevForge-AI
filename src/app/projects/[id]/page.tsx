@@ -175,6 +175,20 @@ function Workspace() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {run?.status === "queued" && (
+                <button className="btn-primary !px-3 !py-1.5 text-xs" disabled={controlBusy === "worker"}
+                  onClick={async () => {
+                    setControlBusy("worker"); setError(null);
+                    try {
+                      const res = await apiPost<{ run: RunState }>(`/api/projects/${projectId}/run`);
+                      setRunId(res.run.id); await refreshRun();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not wake the worker");
+                    } finally { setControlBusy(null); }
+                  }}>
+                  {controlBusy === "worker" ? <Loader2 className="animate-spin" size={13} /> : <Play size={13} />} Retry worker
+                </button>
+              )}
               {isActive && run && (
                 <>
                   {run.status === "paused" ? (

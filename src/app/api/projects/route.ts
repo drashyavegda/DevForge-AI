@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseConfigured } from "@/lib/supabase";
 import { errorResponse } from "@/lib/api-error";
-import { listProjects, createProject, getRunsByIds } from "@/lib/store";
+import { listProjects, createProject, getProject, getRunsByIds } from "@/lib/store";
 import { CreateProjectSchema, jsonError, formatZodError } from "@/lib/validation";
 import { rateLimit, clientKey } from "@/lib/ratelimit";
 import { createRunForProject } from "@/lib/engine/engine";
@@ -67,15 +67,20 @@ export async function POST(req: Request) {
   });
 
   let run = null;
+  let workerDispatch: { ok: boolean; error?: string } | null = null;
   if (input.autoStart) {
-    const created = await createRunForProject(project);
-    // Durable queue: the persistent worker discovers this queued run.
-    // Never start long-running agent work inside a Vercel request.
-    run = created;
-    await dispatchDevForgeWorker();
+    run = await createRunForProject(project);
+    try {
+      await dispatchDevForgeWorker();
+      workerDispatch = { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[api:projects#POST] Worker dispatch deferred: ${message}`);
+      workerDispatch = { ok: false, error: message };
+    }
   }
-
-  return NextResponse.json({ project, run }, { status: 201 });
+  const currentProject = run ? (await getProject(project.id)) ?? project : project;
+  return NextResponse.json({ project: currentProject, run, workerDispatch }, { status: 201 });
   } catch (e) {
     return errorResponse("projects#POST", e);
   }

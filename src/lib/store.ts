@@ -441,7 +441,7 @@ export async function finalizeRun(
   if (patch.finishedAt !== undefined) row.finished_at = patch.finishedAt;
   if (patch.durationMs !== undefined) row.duration_ms = patch.durationMs;
   if (patch.currentNodes !== undefined) row.current_nodes = patch.currentNodes;
-  if (patch.approval !== undefined) row.approval = patch.approval ?? null;
+  if ("approval" in patch) row.approval = patch.approval ?? null;
   const { data, error } = await sb
     .from("runs")
     .update(row)
