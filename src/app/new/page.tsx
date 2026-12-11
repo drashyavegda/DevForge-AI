@@ -37,7 +37,7 @@ export default function NewProjectPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiPost<{ project: { id: string }; run: { id: string } | null }>("/api/projects", {
+      const res = await apiPost<{ project: { id: string }; run: { id: string } | null; workerDispatch?: { ok: boolean } | null }>("/api/projects", {
         idea: idea.trim(),
         name: name.trim() || undefined,
         audience: audience.trim() || undefined,
@@ -47,7 +47,7 @@ export default function NewProjectPage() {
         requireApproval,
         autoStart,
       });
-      if (res.run) router.push(`/projects/${res.project.id}?run=${res.run.id}`);
+      if (res.run) router.push(`/projects/${res.project.id}?run=${res.run.id}${res.workerDispatch?.ok === false ? "&dispatchFailed=1" : ""}`);
       else router.push(`/projects/${res.project.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create project");

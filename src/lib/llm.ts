@@ -15,6 +15,7 @@ import { z } from "zod";
 export interface LlmConfig {
   provider: "openai" | "anthropic" | "gemini";
   model: string;
+  name: string;
   apiKey: string;
   baseUrl?: string;
 }
@@ -34,32 +35,42 @@ export function resetLlmConfigCache(): void {
 
 function detect(): LlmConfig | null {
   const e = process.env;
-  if (e.OPENAI_API_KEY) {
+  const selected = e.DEVFORGE_LLM_PROVIDER?.toLowerCase();
+  if (selected && !["openai", "groq", "openrouter", "anthropic", "gemini"].includes(selected)) {
+    throw new Error("Invalid DEVFORGE_LLM_PROVIDER; use openai, groq, openrouter, anthropic, or gemini.");
+  }
+  const enabled = (provider: string) => !selected || selected === provider;
+  if (selected && !e[`${selected.toUpperCase()}_API_KEY`]) {
+    throw new Error(`Selected AI provider ${selected} has no API key configured in this runtime.`);
+  }
+  if (enabled("openai") && e.OPENAI_API_KEY) {
     const baseUrl = (e.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
     const model = e.OPENAI_MODEL || (baseUrl.includes("groq") ? "llama-3.3-70b-versatile" : "gpt-4o-mini");
-    return { provider: "openai", model, apiKey: e.OPENAI_API_KEY, baseUrl };
+    return { provider: "openai", name: baseUrl.includes("groq.com") ? "groq" : "openai", model, apiKey: e.OPENAI_API_KEY, baseUrl };
   }
-  if (e.GROQ_API_KEY) {
+  if (enabled("groq") && e.GROQ_API_KEY) {
     return {
       provider: "openai",
-      model: e.OPENAI_MODEL || "llama-3.3-70b-versatile",
+      name: "groq",
+      model: e.GROQ_MODEL || e.OPENAI_MODEL || "llama-3.3-70b-versatile",
       apiKey: e.GROQ_API_KEY,
       baseUrl: "https://api.groq.com/openai/v1",
     };
   }
-  if (e.OPENROUTER_API_KEY) {
+  if (enabled("openrouter") && e.OPENROUTER_API_KEY) {
     return {
       provider: "openai",
+      name: "openrouter",
       model: e.OPENAI_MODEL || "openai/gpt-4o-mini",
       apiKey: e.OPENROUTER_API_KEY,
       baseUrl: "https://openrouter.ai/api/v1",
     };
   }
-  if (e.ANTHROPIC_API_KEY) {
-    return { provider: "anthropic", model: e.ANTHROPIC_MODEL || "claude-3-5-sonnet-latest", apiKey: e.ANTHROPIC_API_KEY };
+  if (enabled("anthropic") && e.ANTHROPIC_API_KEY) {
+    return { provider: "anthropic", name: "anthropic", model: e.ANTHROPIC_MODEL || "claude-3-5-sonnet-latest", apiKey: e.ANTHROPIC_API_KEY };
   }
-  if (e.GEMINI_API_KEY) {
-    return { provider: "gemini", model: e.GEMINI_MODEL || "gemini-2.0-flash", apiKey: e.GEMINI_API_KEY };
+  if (enabled("gemini") && e.GEMINI_API_KEY) {
+    return { provider: "gemini", name: "gemini", model: e.GEMINI_MODEL || "gemini-2.0-flash", apiKey: e.GEMINI_API_KEY };
   }
   return null;
 }
@@ -195,8 +206,7 @@ async function callOpenAICompatible(
     }),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new LlmError(`Provider ${res.status}: ${body.slice(0, 200)}`, res.status === 429 || res.status >= 500);
+    throw new LlmError(`Provider ${cfg.name} HTTP ${res.status}${res.status === 401 ? ": authentication rejected; check worker provider key and account access" : ""}`, res.status === 429 || res.status >= 500);
   }
   const json = (await res.json()) as {
     choices?: { message?: { content?: string } }[];
@@ -229,8 +239,7 @@ async function callAnthropic(
     }),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new LlmError(`Anthropic ${res.status}: ${body.slice(0, 200)}`, res.status === 429 || res.status >= 500);
+    throw new LlmError(`Provider anthropic HTTP ${res.status}`, res.status === 429 || res.status >= 500);
   }
   const json = (await res.json()) as {
     content?: { type: string; text?: string }[];
@@ -258,8 +267,7 @@ async function callGemini(
     }),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new LlmError(`Gemini ${res.status}: ${body.slice(0, 200)}`, res.status === 429 || res.status >= 500);
+    throw new LlmError(`Provider gemini HTTP ${res.status}`, res.status === 429 || res.status >= 500);
   }
   const json = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];

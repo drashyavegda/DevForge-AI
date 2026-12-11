@@ -341,3 +341,19 @@ describe("safeRelPath", () => {
     expect(store.safeRelPath("")).toBeNull();
   });
 });
+
+
+describe("worker queue selection", () => {
+  it("picks queued work, then recovers only unleased running work", async () => {
+    const p = await store.createProject(projectInput());
+    const queued = makeRun(p.id); const running = makeRun(p.id, { status: "running" });
+    const failed = makeRun(p.id, { status: "failed" });
+    await store.createRun(queued); await store.createRun(running); await store.createRun(failed);
+    await store.tryAcquireLease(running.id, "other-worker", 30);
+    expect(await store.listRunnableRunIds()).toEqual([queued.id]);
+    await store.updateRun(queued.id, { status: "completed" });
+    expect(await store.listRunnableRunIds()).toEqual([]);
+    await store.releaseLease(running.id, "other-worker");
+    expect(await store.listRunnableRunIds()).toEqual([running.id]);
+  });
+});

@@ -22,7 +22,7 @@ Built for the Homingo Hack Days **"A2: The Full-Stack AI Firm"** problem stateme
 The platform runs in one of two modes, shown on the dashboard, health endpoint and every agent report:
 
 - **Deterministic engine (default, no keys needed):** every agent still runs and produces real, useful artifacts — the plan, architecture, design system, generated code, QA results and security scan are all genuine. The LLM-assisted parts (idea→plan enrichment, AI-authored repair patches) degrade gracefully with visible labels.
-- **Live LLM mode:** set any of `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (provider priority order). Agent responses are then LLM-generated but **zod-validated**; anything that fails validation falls back to the deterministic output. Secrets never reach the browser.
+- **Live LLM mode:** set any of `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (provider priority order). Agent responses are LLM-generated and **zod-validated**; provider or validation errors fail the stage rather than falling back. File generation still uses deterministic templates derived from the plan, and is not AI-authored code. Secrets never reach the browser.
 
 The demo project button ("personal finance management application" → **FinFlow**) uses real agent execution end-to-end in either mode.
 
@@ -142,6 +142,8 @@ Without Supabase credentials every data endpoint returns a clear 503 with setup 
 **Important:** Vercel serves the UI and API only. It does not execute agent stages. Do not rely on API requests, SSE connections, or Vercel function duration to keep a build alive.
 
 ## Running the queue worker with GitHub Actions
+
+**Worker AI configuration:** Set repository Actions secret `GROQ_API_KEY` and Actions variable `DEVFORGE_LLM_PROVIDER=groq`; optionally set Actions variable `GROQ_MODEL` to a model actually available to your account. The worker requires a provider. Run the manually dispatched **DevForge provider check** workflow to test the actual Actions credentials and model without printing the key. Explicit selection avoids `OPENAI_API_KEY` taking precedence. Never paste keys into logs. The worker records its actual provider/model when it starts; Vercel and Actions have separate environments. An HTTP 401 means that provider rejected the worker's authentication, not proof of which configuration value is wrong. Validate the key, account, provider and model in the Actions runtime. Template-generated source files are not presented as AI-authored.
 
 This project uses an **on-demand GitHub Actions runner** instead of an always-on paid background worker. When a run is queued, resumed, or approved, the Vercel API dispatches the workflow. The runner polls Supabase, executes queued runs, and exits after the queue is idle.
 

@@ -25,6 +25,9 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DEVFORGE_REQUIRE_LLM: "1"
+          DEVFORGE_LLM_PROVIDER: ${{ vars.DEVFORGE_LLM_PROVIDER }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
           DEVFORGE_WORKER_POLL_MS: "2500"
           DEVFORGE_LEASE_TTL_SEC: "30"
           DEVFORGE_NODE_TIMEOUT_MS: "240000"

@@ -91,9 +91,9 @@ export async function llmOrFallback<T>(
   } catch (err) {
     ctx.trackUsage({ llmErrors: 1 });
     const msg = err instanceof Error ? err.message : String(err);
-    ctx.emit("agent_message", "LLM call failed — deterministic fallback", `${msg.slice(0, 220)}. The built-in engine is completing this step instead.`);
-    const payload = await opts.fallback();
-    return { payload, mode: "deterministic" };
+    // A configured live provider must never silently become template output.
+    ctx.emit("error", "LLM call failed", msg.slice(0, 220));
+    throw new Error(`AI provider failed: ${msg}`);
   }
 }
 

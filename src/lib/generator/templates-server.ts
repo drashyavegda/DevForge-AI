@@ -28,7 +28,7 @@ export function packageJson(appName: string, slugName: string): string {
       scripts: {
         start: "node server/index.js",
         dev: "node --watch server/index.js",
-        test: "node --test tests/",
+        test: "node --test",
       },
       engines: { node: ">=18" },
       license: "MIT",

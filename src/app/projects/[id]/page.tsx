@@ -40,7 +40,7 @@ function Workspace() {
   const [runId, setRunId] = useState<string | null>(searchParams.get("run"));
   const [run, setRun] = useState<RunState | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(searchParams.get("dispatchFailed") === "1" ? "Run created, but worker dispatch failed. Check worker configuration and use Wake worker to retry." : null);
   const [controlBusy, setControlBusy] = useState<string | null>(null);
   const [changesModal, setChangesModal] = useState(false);
   const [feedback, setFeedback] = useState("");
