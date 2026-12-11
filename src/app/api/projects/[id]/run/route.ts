@@ -19,8 +19,16 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const project = await getProject(params.id);
   if (!project) return jsonError("Project not found", 404);
 
+  let retryWorker = false;
+  try {
+    const body = await req.json();
+    retryWorker = !!(body && typeof body === "object" && (body as { retryWorker?: unknown }).retryWorker === true);
+  } catch { /* empty body starts a new run */ }
+
   const active = await getActiveRunForProject(project.id);
-  if (active && !["queued", "running"].includes(active.status)) return jsonError(`Project already has an active run (${active.id}: ${active.status}).`, 409);
+  if (active && (!retryWorker || !["queued", "running"].includes(active.status))) {
+    return jsonError(`Project already has an active run (${active.id}: ${active.status}).`, 409);
+  }
   const run = active ? await getRun(active.id) : await createRunForProject(project);
   if (!run) return jsonError("Queued run not found. Refresh the project and try again.", 404);
   let workerDispatch: { ok: boolean; error?: string } = { ok: false };

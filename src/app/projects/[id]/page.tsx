@@ -183,7 +183,7 @@ function Workspace() {
                   onClick={async () => {
                     setControlBusy("worker"); setError(null);
                     try {
-                      const res = await apiPost<{ run: RunState }>(`/api/projects/${projectId}/run`);
+                      const res = await apiPost<{ run: RunState }>(`/api/projects/${projectId}/run`, { retryWorker: true });
                       setRunId(res.run.id); await refreshRun();
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Could not wake the worker");
