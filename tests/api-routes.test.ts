@@ -16,6 +16,7 @@ import path from "path";
 
 vi.mock("../src/lib/github-actions", () => ({
   dispatchDevForgeWorker: vi.fn().mockResolvedValue(undefined),
+  workerDispatchConfigured: vi.fn().mockReturnValue(true),
 }));
 
 vi.mock("@supabase/supabase-js", async () => {
